@@ -16,7 +16,7 @@ class PureTextRule implements ValidationRule
     protected array $whitelist;
 
     /**
-     * @param array<int, string> $whitelist Additional allowed words for this validation rule.
+     * @param  array<int, string>  $whitelist  Additional allowed words for this validation rule.
      */
     public function __construct(array $whitelist = [])
     {
@@ -29,16 +29,16 @@ class PureTextRule implements ValidationRule
      */
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
-        if (!is_string($value)) {
+        if (! is_string($value)) {
             return;
         }
 
-        $service = !empty($this->whitelist)
+        $service = ! empty($this->whitelist)
             ? $this->filterService->withWhitelist($this->whitelist)
             : $this->filterService;
 
         if ($service->containsBadWords($value)) {
-            $fail(__('The :attribute contains prohibited words.'));
+            $fail('The :attribute contains prohibited words.');
         }
     }
 }

@@ -4,15 +4,81 @@ namespace YasserElgammal\PureText\Services;
 
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
+use YasserElgammal\PureText\Contracts\PatternCompilerInterface;
+use YasserElgammal\PureText\Contracts\ReplacementStrategyInterface;
 use YasserElgammal\PureText\Contracts\TextFilterInterface;
+use YasserElgammal\PureText\Contracts\WordProviderInterface;
 
 class PureTextFilterService implements TextFilterInterface
 {
+    /** @var array<string, array<int, string>> */
+    private static array $patternCache = [];
+
+    /** @var array<string, array<string, string|null>> */
+    private static array $candidateGuardCache = [];
+
+    /** @var array<string, array<int, string>> */
+    private static array $whitelistCache = [];
+
+    private function cacheLimit(): int
+    {
+        return $this->integerConfig('pattern_cache_entries', 16, 0, 256);
+    }
+
+    /** @param array<string, array<int, string>> $cache
+     * @param  array<int, string>  $patterns
+     * @return array<int, string>
+     */
+    private function remember(array &$cache, string $key, array $patterns): array
+    {
+        if ($this->cacheLimit() > 0) {
+            if (count($cache) >= $this->cacheLimit()) {
+                array_shift($cache);
+            }
+            $cache[$key] = $patterns;
+        }
+
+        return $patterns;
+    }
+
+    private function exceedsInputLimit(string $text): bool
+    {
+        return strlen($text) > $this->integerConfig('max_text_bytes', 65536, 1, 16777216);
+    }
+
+    private function compiler(): PatternCompilerInterface
+    {
+        return app(PatternCompilerInterface::class);
+    }
+
+    private function wordProvider(): WordProviderInterface
+    {
+        return app(WordProviderInterface::class);
+    }
+
+    private function replacements(): ReplacementStrategyInterface
+    {
+        return app(ReplacementStrategyInterface::class);
+    }
+
+    private function protector(): WhitelistProtector
+    {
+        return app(WhitelistProtector::class);
+    }
+
+    private function analyzer(): MatchAnalyzer
+    {
+        return app(MatchAnalyzer::class);
+    }
+
     /**
      * Cached compiled regex pattern for bad words.
      */
     /** @var array<int, string>|null */
     protected ?array $compiledPatterns = null;
+
+    /** @var array<string, string|null>|null */
+    private ?array $compiledCandidateGuards = null;
 
     /**
      * Cached compiled regex pattern for whitelist.
@@ -28,97 +94,12 @@ class PureTextFilterService implements TextFilterInterface
     protected array $customWhitelist = [];
 
     /**
-     * Leetspeak and homoglyph character substitutions.
-     *
-     * @var array<string, string>
-     */
-    protected array $leetspeakMap = [
-        'a' => '[a@4]',
-        'b' => '[b8]',
-        'c' => '[c\(\<]',
-        'e' => '[e3]',
-        'g' => '[g96]',
-        'i' => '[i1!|l]',
-        'l' => '[l1!|]',
-        'o' => '[o0]',
-        's' => '[s5\$]',
-        't' => '[t7\+]',
-        'z' => '[z2]',
-    ];
-
-    /**
-     * Normalize an Arabic word by removing diacritics (tashkeel),
-     * tatweel (kashida), and canonicalizing letter variants.
-     */
-    protected function normalizeArabicWord(string $word): string
-    {
-        // Strip Arabic diacritics (tashkeel: fatha, damma, kasra, tanween, sukun, shadda, etc.)
-        $word = preg_replace('/[\x{064B}-\x{065F}\x{0670}]/u', '', $word) ?? $word;
-
-        // Strip tatweel (kashida)
-        $word = preg_replace('/\x{0640}+/u', '', $word) ?? $word;
-
-        // Normalize Alef variants: أ, إ, آ, ٱ -> ا
-        $word = preg_replace('/[أإآٱ]/u', 'ا', $word) ?? $word;
-
-        // Normalize Taa Marbuta: ة -> ه
-        $word = preg_replace('/ة/u', 'ه', $word) ?? $word;
-
-        // Normalize Alef Maqsura & Hamza on Yaa: ى, ئ -> ي
-        $word = preg_replace('/[ىئ]/u', 'ي', $word) ?? $word;
-
-        // Normalize Waw with Hamza: ؤ -> و
-        $word = preg_replace('/ؤ/u', 'و', $word) ?? $word;
-
-        return $word;
-    }
-
-    /**
-     * Get the regex pattern component for a single character,
-     * taking into account Arabic normalization and leetspeak substitution.
-     */
-    protected function getCharPattern(
-        string $char,
-        bool $normalizeArabic,
-        bool $detectLeetspeak,
-        int $maxSeparators,
-    ): string
-    {
-        $marks = '[\p{M}]{0,' . $maxSeparators . '}';
-
-        if ($normalizeArabic) {
-            if ($char === 'ا') {
-                return '(?:[اأإآٱ]' . $marks . ')';
-            }
-            if ($char === 'ه') {
-                return '(?:[هة]' . $marks . ')';
-            }
-            if ($char === 'ي') {
-                return '(?:[يىئ]' . $marks . ')';
-            }
-            if ($char === 'و') {
-                return '(?:[وؤ]' . $marks . ')';
-            }
-            if (preg_match('/\p{Arabic}/u', $char)) {
-                return '(?:' . preg_quote($char, '/') . $marks . ')';
-            }
-        }
-
-        if ($detectLeetspeak) {
-            $lower = mb_strtolower($char);
-            if (isset($this->leetspeakMap[$lower])) {
-                return $this->leetspeakMap[$lower];
-            }
-        }
-
-        return preg_quote($char, '/');
-    }
-
-    /**
      * Build the regex pattern for matching bad words.
      *
      * Supports Unicode (Arabic, etc.) using Unicode-aware boundaries,
      * optional tatweel/kashida evasion, diacritics, and leetspeak.
+     *
+     * @return array<int, string>
      */
     protected function buildPatterns(): array
     {
@@ -126,69 +107,68 @@ class PureTextFilterService implements TextFilterInterface
             return $this->compiledPatterns;
         }
 
-        $badWords = $this->sanitizeWords(Config::get('badwords.words', []), 'words');
+        $words = $this->wordProvider()->words();
+        $arabic = (bool) Config::get('badwords.normalize_arabic', true);
+        $leetspeak = (bool) Config::get('badwords.detect_leetspeak', true);
+        $separators = $this->integerConfig('max_separators', 8, 0, 32);
+        $repetitions = $this->integerConfig('max_repeated_characters', 8, 1, 32);
+        $chunkSize = max(1, $this->integerConfig('pattern_chunk_size', 250, 1, 1000));
+        $key = hash('sha256', serialize([$words, $arabic, $leetspeak, $separators, $repetitions, $chunkSize]));
+        $compiler = $this->compiler();
 
-        if (empty($badWords)) {
-            return $this->compiledPatterns = [];
+        if (get_class($compiler) !== PatternCompiler::class) {
+            return $this->compiledPatterns = $compiler->compile($words, $arabic, $leetspeak, $separators, $repetitions, $chunkSize);
         }
 
-        $normalizeArabic = (bool) Config::get('badwords.normalize_arabic', true);
-        $detectLeetspeak = (bool) Config::get('badwords.detect_leetspeak', true);
-        $maxSeparators = $this->integerConfig('max_separators', 8, 0, 32);
-        $maxRepeatedCharacters = $this->integerConfig('max_repeated_characters', 8, 1, 32);
-        $chunkSize = $this->integerConfig('pattern_chunk_size', 250, 1, 1000);
-        $separator = '[\W_\x{0640}\p{M}]{0,' . $maxSeparators . '}';
+        if (! $compiler->usesBuiltInNormalizer()) {
+            $compiled = $compiler->compileWithCandidates($words, $arabic, $leetspeak, $separators, $repetitions, $chunkSize);
+            $this->compiledCandidateGuards = $compiled['guards'];
 
-        usort($badWords, static fn (string $a, string $b): int => mb_strlen($b) <=> mb_strlen($a));
+            return $this->compiledPatterns = $compiled['patterns'];
+        }
 
-        $alternatives = array_map(function (string $word) use (
-            $normalizeArabic,
-            $detectLeetspeak,
-            $maxSeparators,
-            $maxRepeatedCharacters,
-            $separator,
-        ): string {
-            $normalizedWord = $normalizeArabic ? $this->normalizeArabicWord($word) : $word;
+        if ($this->cacheLimit() > 0 && isset(self::$patternCache[$key], self::$candidateGuardCache[$key])) {
+            $this->compiledCandidateGuards = self::$candidateGuardCache[$key];
 
-            $chars = preg_split('//u', $normalizedWord, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            return $this->compiledPatterns = self::$patternCache[$key];
+        }
 
-            if ($chars === []) {
-                return '';
+        $compiled = $compiler->compileWithCandidates($words, $arabic, $leetspeak, $separators, $repetitions, $chunkSize);
+        $this->compiledCandidateGuards = $compiled['guards'];
+        if ($this->cacheLimit() > 0) {
+            $this->remember(self::$patternCache, $key, $compiled['patterns']);
+            if (count(self::$candidateGuardCache) >= $this->cacheLimit()) {
+                array_shift(self::$candidateGuardCache);
             }
+            self::$candidateGuardCache[$key] = $compiled['guards'];
+        }
 
-            $charPatterns = array_map(function (string $char) use (
-                $normalizeArabic,
-                $detectLeetspeak,
-                $maxSeparators,
-            ): string {
-                return $this->getCharPattern($char, $normalizeArabic, $detectLeetspeak, $maxSeparators);
-            }, $chars);
+        return $this->compiledPatterns = $compiled['patterns'];
+    }
 
-            $inner = implode($separator, array_map(
-                static fn (string $charPattern): string => '(?:' . $charPattern . '){1,' . $maxRepeatedCharacters . '}',
-                $charPatterns
-            ));
-
-            // Unicode-aware word boundaries:
-            // (?<![^\P{L}\x{0640}]) — not preceded by a letter (except tatweel \x{0640})
-            // (?![^\P{L}\x{0640}]) — not followed by a letter (except tatweel \x{0640})
-            return '(?<![^\P{L}\x{0640}])\x{0640}{0,' . $maxSeparators . '}'
-                . $inner
-                . '\x{0640}{0,' . $maxSeparators . '}(?![^\P{L}\x{0640}])';
-        }, $badWords);
-
-        $alternatives = array_values(array_filter($alternatives));
-
-        $patterns = array_map(
-            static fn (array $chunk): string => '/' . implode('|', $chunk) . '/iu',
-            array_chunk($alternatives, $chunkSize)
-        );
-
-        return $this->compiledPatterns = $patterns;
+    /**
+     * A guard can only reject a pattern when every word in its chunk requires
+     * one of its characters. Regex errors still reach the normal failure path.
+     *
+     * @param  array<int, string>  $patterns
+     * @return \Generator<int, string>
+     */
+    private function candidatePatterns(string $text, array $patterns): \Generator
+    {
+        $guards = $this->compiledCandidateGuards;
+        $results = [];
+        foreach ($patterns as $pattern) {
+            $guard = $guards[$pattern] ?? null;
+            if ($guard === null || ($results[$guard] ??= preg_match($guard, $text)) !== 0) {
+                yield $pattern;
+            }
+        }
     }
 
     /**
      * Build the regex pattern for matching whitelisted words.
+     *
+     * @return array<int, string>
      */
     protected function buildWhitelistPatterns(): array
     {
@@ -196,130 +176,41 @@ class PureTextFilterService implements TextFilterInterface
             return $this->compiledWhitelistPatterns;
         }
 
-        $whitelist = $this->getWhitelist();
+        $words = $this->getWhitelist();
+        $chunkSize = max(1, $this->integerConfig('pattern_chunk_size', 250, 1, 1000));
+        $key = hash('sha256', serialize([$words, $chunkSize]));
+        $compiler = $this->compiler();
 
-        if (empty($whitelist)) {
-            return $this->compiledWhitelistPatterns = [];
+        if ($this->cacheLimit() === 0 || get_class($compiler) !== PatternCompiler::class) {
+            return $this->compiledWhitelistPatterns = $compiler->compileWhitelist($words, $chunkSize);
         }
 
-        // Sort by length descending so longer phrases match before shorter sub-words
-        usort($whitelist, function (string $a, string $b): int {
-            return mb_strlen($b) <=> mb_strlen($a);
-        });
-
-        $alternatives = array_map(function (string $word): string {
-            return '(?<![^\P{L}\x{0640}])' . preg_quote($word, '/') . '(?![^\P{L}\x{0640}])';
-        }, $whitelist);
-
-        $chunkSize = $this->integerConfig('pattern_chunk_size', 250, 1, 1000);
-
-        return $this->compiledWhitelistPatterns = array_map(
-            static fn (array $chunk): string => '/' . implode('|', $chunk) . '/iu',
-            array_chunk($alternatives, $chunkSize)
-        );
+        return $this->compiledWhitelistPatterns = self::$whitelistCache[$key]
+            ?? $this->remember(self::$whitelistCache, $key, $compiler->compileWhitelist($words, $chunkSize));
     }
 
     /**
      * Protect whitelisted words in text by replacing them with unique placeholders.
      *
-     * @param array<string, string> $placeholders
+     * @param  array<string, string>  $placeholders
      */
     protected function protectWhitelisted(string $text, array &$placeholders): ?string
     {
-        $patterns = $this->buildWhitelistPatterns();
-
-        if (empty($patterns)) {
-            return $text;
+        $result = $this->protector()->protect($text, $this->buildWhitelistPatterns(), $placeholders);
+        if ($result === null) {
+            $this->logRegexError('whitelist');
         }
 
-        $counter = 0;
-
-        foreach ($patterns as $pattern) {
-            $result = preg_replace_callback($pattern, function (array $matches) use (&$placeholders, &$counter): string {
-                $placeholder = $this->makePlaceholder($counter++, 0xF0000, "\u{E000}", "\u{E001}");
-                $placeholders[$placeholder] = $matches[0];
-
-                return $placeholder;
-            }, $text);
-
-            if ($result === null) {
-                $this->logRegexError($pattern);
-
-                return null;
-            }
-
-            $text = $result;
-        }
-
-        return $text;
+        return $result;
     }
 
     /**
      * Build a Unicode private-use placeholder that filtering patterns cannot
      * consume or bridge across (padding exceeds the maximum separator limit).
      */
-    protected function makePlaceholder(
-        int $counter,
-        int $baseCodePoint,
-        string $leftPadding,
-        string $rightPadding,
-    ): string
+    protected function makePlaceholder(int $counter, int $baseCodePoint, string $leftPadding, string $rightPadding): string
     {
-        return str_repeat($leftPadding, 33)
-            . mb_chr($baseCodePoint + ($counter % 0xFFFD), 'UTF-8')
-            . str_repeat($rightPadding, 33);
-    }
-
-    /**
-     * Normalize configured word lists before compiling them into regular expressions.
-     *
-     * @return array<int, string>
-     */
-    protected function sanitizeWords(mixed $words, string $listName): array
-    {
-        if (!is_array($words)) {
-            throw new \InvalidArgumentException("PureText: The {$listName} configuration must be an array.");
-        }
-
-        $maxWordLength = $this->integerConfig('max_word_length', 100, 1, 1000);
-        $maxWords = $this->integerConfig('max_words', 10000, 1, 100000);
-        $sanitized = [];
-        $seen = [];
-
-        foreach ($words as $word) {
-            if (!is_string($word)) {
-                continue;
-            }
-
-            $word = preg_replace('/^\s+|\s+$/u', '', $word) ?? trim($word);
-
-            if ($word === '') {
-                continue;
-            }
-
-            if (mb_strlen($word) > $maxWordLength) {
-                throw new \InvalidArgumentException(
-                    "PureText: An entry in {$listName} exceeds max_word_length ({$maxWordLength})."
-                );
-            }
-
-            $key = mb_strtolower($word);
-
-            if (isset($seen[$key])) {
-                continue;
-            }
-
-            if (count($sanitized) >= $maxWords) {
-                throw new \InvalidArgumentException(
-                    "PureText: The {$listName} configuration exceeds max_words ({$maxWords})."
-                );
-            }
-
-            $seen[$key] = true;
-            $sanitized[] = $word;
-        }
-
-        return $sanitized;
+        return WhitelistProtector::placeholder($counter, $baseCodePoint, $leftPadding, $rightPadding);
     }
 
     protected function integerConfig(string $key, int $default, int $minimum, int $maximum): int
@@ -341,8 +232,15 @@ class PureTextFilterService implements TextFilterInterface
     protected function regexFailureReplacement(string $originalText): string
     {
         return $this->failClosed()
-            ? (string) Config::get('badwords.replacement', '***')
+            ? $this->stringConfig('replacement', '***')
             : $originalText;
+    }
+
+    protected function stringConfig(string $key, string $default): string
+    {
+        $value = Config::get("badwords.{$key}", $default);
+
+        return is_string($value) ? $value : $default;
     }
 
     protected function logRegexError(string $pattern): void
@@ -361,15 +259,11 @@ class PureTextFilterService implements TextFilterInterface
     /**
      * Restore whitelisted placeholders back to their original text.
      *
-     * @param array<string, string> $placeholders
+     * @param  array<string, string>  $placeholders
      */
     protected function restoreWhitelisted(string $text, array $placeholders): string
     {
-        if (empty($placeholders)) {
-            return $text;
-        }
-
-        return strtr($text, $placeholders);
+        return $this->protector()->restore($text, $placeholders);
     }
 
     /**
@@ -377,20 +271,7 @@ class PureTextFilterService implements TextFilterInterface
      */
     protected function getReplacement(string $match): string
     {
-        $strategy = Config::get('badwords.strategy', 'fixed');
-        $replacement = Config::get('badwords.replacement', '***');
-
-        return match ($strategy) {
-            'character' => str_repeat(
-                Config::get('badwords.character', '*'),
-                mb_strlen($match)
-            ),
-            'length_match' => str_repeat(
-                mb_substr($replacement, 0, 1) ?: '*',
-                mb_strlen($match)
-            ),
-            default => $replacement, // 'fixed' strategy
-        };
+        return $this->replacements()->replace($match);
     }
 
     /**
@@ -399,6 +280,10 @@ class PureTextFilterService implements TextFilterInterface
      */
     public function filter(string $text): string
     {
+        if ($this->exceedsInputLimit($text)) {
+            return $this->regexFailureReplacement($text);
+        }
+
         $originalText = $text;
         $placeholders = [];
 
@@ -421,12 +306,17 @@ class PureTextFilterService implements TextFilterInterface
 
         $replacementPlaceholders = [];
         $replacementCounter = 0;
+        $matchedWords = [];
 
-        foreach ($patterns as $pattern) {
+        foreach ($this->candidatePatterns($text, $patterns) as $pattern) {
             $result = preg_replace_callback($pattern, function (array $matches) use (
                 &$replacementPlaceholders,
                 &$replacementCounter,
+                &$matchedWords,
             ): string {
+                if (Config::get('badwords.privacy.log_matches', false) === true) {
+                    $matchedWords[] = $matches[0];
+                }
                 $placeholder = $this->makePlaceholder(
                     $replacementCounter++,
                     0x100000,
@@ -449,6 +339,10 @@ class PureTextFilterService implements TextFilterInterface
 
         $text = strtr($text, $replacementPlaceholders);
 
+        if ($matchedWords !== []) {
+            Log::info('PureText: Matched words.', ['matches' => $matchedWords]);
+        }
+
         return $this->restoreWhitelisted($text, $placeholders);
     }
 
@@ -457,6 +351,10 @@ class PureTextFilterService implements TextFilterInterface
      */
     public function containsBadWords(string $text): bool
     {
+        if ($this->exceedsInputLimit($text)) {
+            return $this->failClosed();
+        }
+
         $placeholders = [];
 
         try {
@@ -476,7 +374,7 @@ class PureTextFilterService implements TextFilterInterface
             return false;
         }
 
-        foreach ($patterns as $pattern) {
+        foreach ($this->candidatePatterns($text, $patterns) as $pattern) {
             $result = preg_match($pattern, $text);
 
             if ($result === false) {
@@ -500,8 +398,11 @@ class PureTextFilterService implements TextFilterInterface
      */
     public function getBadWords(string $text): array
     {
-        $placeholders = [];
+        if ($this->exceedsInputLimit($text)) {
+            return [];
+        }
 
+        $placeholders = [];
         try {
             $text = $this->protectWhitelisted($text, $placeholders);
             $patterns = $this->buildPatterns();
@@ -510,49 +411,14 @@ class PureTextFilterService implements TextFilterInterface
 
             return [];
         }
-
         if ($text === null) {
             return [];
         }
+        $matches = $this->analyzer()->matches($text, iterator_to_array($this->candidatePatterns($text, $patterns)));
+        if ($matches === null) {
+            $this->logRegexError('match');
 
-        if (empty($patterns)) {
             return [];
-        }
-
-        $found = [];
-
-        foreach ($patterns as $pattern) {
-            $result = preg_match_all($pattern, $text, $matches, PREG_OFFSET_CAPTURE);
-
-            if ($result === false) {
-                $this->logRegexError($pattern);
-
-                return [];
-            }
-
-            foreach ($matches[0] ?? [] as [$match, $offset]) {
-                $found[] = [
-                    'match' => $match,
-                    'offset' => $offset,
-                    'length' => strlen($match),
-                ];
-            }
-        }
-
-        usort($found, static function (array $a, array $b): int {
-            return ($a['offset'] <=> $b['offset']) ?: ($b['length'] <=> $a['length']);
-        });
-
-        $matches = [];
-        $lastMatchEnd = -1;
-
-        foreach ($found as $item) {
-            if ($item['offset'] < $lastMatchEnd) {
-                continue;
-            }
-
-            $matches[] = $item['match'];
-            $lastMatchEnd = $item['offset'] + $item['length'];
         }
 
         return $matches;
@@ -565,19 +431,13 @@ class PureTextFilterService implements TextFilterInterface
      */
     public function getWhitelist(): array
     {
-        $configWhitelist = Config::get('badwords.whitelist', []);
-
-        if (!is_array($configWhitelist)) {
-            throw new \InvalidArgumentException('PureText: The whitelist configuration must be an array.');
-        }
-
-        return $this->sanitizeWords(array_merge($configWhitelist, $this->customWhitelist), 'whitelist');
+        return $this->wordProvider()->whitelist($this->customWhitelist);
     }
 
     /**
      * Return a new filter instance with additional whitelisted words.
      *
-     * @param array<int, string> $words
+     * @param  array<int, string>  $words
      */
     public function withWhitelist(array $words): self
     {
@@ -591,7 +451,7 @@ class PureTextFilterService implements TextFilterInterface
     /**
      * Alias for withWhitelist.
      *
-     * @param array<int, string> $words
+     * @param  array<int, string>  $words
      */
     public function whitelist(array $words): self
     {
@@ -604,6 +464,7 @@ class PureTextFilterService implements TextFilterInterface
     public function resetPattern(): void
     {
         $this->compiledPatterns = null;
+        $this->compiledCandidateGuards = null;
         $this->compiledWhitelistPatterns = null;
         $this->customWhitelist = [];
     }

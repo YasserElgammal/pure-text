@@ -2,9 +2,9 @@
 
 namespace YasserElgammal\PureText\Tests\Unit;
 
+use Illuminate\Support\Facades\Config;
 use YasserElgammal\PureText\Facades\PureText;
 use YasserElgammal\PureText\Tests\TestCase;
-use Illuminate\Support\Facades\Config;
 
 class FacadeTest extends TestCase
 {

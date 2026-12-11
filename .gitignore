@@ -1,5 +1,7 @@
 /vendor
 /.phpunit.cache
+/build
+/.phpstan.cache
 composer.lock
 .DS_Store
 *.swp

@@ -1,0 +1,7 @@
+parameters:
+    level: max
+    paths:
+        - src
+        - tests/Fixtures/PhpStanFilterableModel.php
+    tmpDir: .phpstan.cache
+    treatPhpDocTypesAsCertain: false

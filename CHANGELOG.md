@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.3.0] - 2026-12-11
+
+### Added
+- A reproducible benchmark matrix, a local Octane worker benchmark route, and bounded process-local compiled-pattern caching.
+- Input-size limits, privacy defaults for model events, and adversarial input regression tests.
+- Dedicated normalization, pattern compilation, word sourcing, whitelist, replacement, and match analysis services with injectable contracts.
+- Configuration validation during Laravel boot and the `pure-text:validate` Artisan command.
+- Integration coverage for middleware, nested payloads, Eloquent filtering, events, Blade, helpers, service-provider registration, and custom filter implementations.
+- PHPStan at maximum level, Laravel Pint, Composer security auditing, and a 90% coverage quality gate.
+- CI coverage for PHP 8.1–8.5, Laravel 10–13, Windows and Linux, and lowest/stable dependency sets.
+
+### Changed
+- Compiled patterns are split by byte length as well as word count to avoid PCRE's pattern-size limit.
+- Middleware now supports recursive payload filtering, dot notation, and wildcard paths such as `comments.*.body`.
+
 ## [2.2.0] - 2026-11-25
 
 ### Security

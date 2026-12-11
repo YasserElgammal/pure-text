@@ -13,7 +13,7 @@ class TextFiltered
      * Create a new event instance.
      */
     public function __construct(
-        public readonly string $originalText,
+        public readonly ?string $originalText,
         public readonly string $filteredText,
         public readonly ?Model $model = null,
         public readonly ?string $attribute = null,
