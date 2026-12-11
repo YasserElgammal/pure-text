@@ -4,7 +4,10 @@ namespace YasserElgammal\PureText\Tests\Unit;
 
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
+use YasserElgammal\PureText\Contracts\NormalizerInterface;
+use YasserElgammal\PureText\Services\PatternCompiler;
 use YasserElgammal\PureText\Services\PureTextFilterService;
+use YasserElgammal\PureText\Services\TextNormalizer;
 use YasserElgammal\PureText\Tests\TestCase;
 
 class AdversarialInputTest extends TestCase
@@ -61,6 +64,67 @@ class AdversarialInputTest extends TestCase
         $filter = new PureTextFilterService;
         $this->assertTrue($filter->containsBadWords('term999'));
         $this->assertSame('[blocked]', $filter->filter('term999'));
+    }
+
+    public function test_candidate_guards_preserve_evasion_and_unanchored_words(): void
+    {
+        Config::set('badwords.words', ['bad', 'ass', 'term999']);
+        Config::set('badwords.pattern_chunk_size', 1);
+        $filter = new PureTextFilterService;
+
+        $this->assertFalse($filter->containsBadWords('clean text'));
+        $this->assertTrue($filter->containsBadWords('This is b4d'));
+        $this->assertSame('[blocked] and [blocked]', $filter->filter('b-a-d and @ss'));
+        $this->assertSame(['term999'], $filter->getBadWords('term999'));
+    }
+
+    public function test_candidate_guard_does_not_hide_invalid_unicode_errors(): void
+    {
+        Config::set('badwords.words', ['mud']);
+        $filter = new PureTextFilterService;
+
+        $this->assertSame('[blocked]', $filter->filter("clean\xFF"));
+        $this->assertTrue($filter->containsBadWords("clean\xFF"));
+    }
+
+    public function test_custom_normalizer_is_not_restricted_by_builtin_candidate_guards(): void
+    {
+        Config::set('badwords.words', ['mud']);
+        app()->bind(NormalizerInterface::class, static fn (): TextNormalizer => new class extends TextNormalizer
+        {
+            public function characterPattern(string $character, bool $arabic, bool $leetspeak, int $maxSeparators): string
+            {
+                return $character === 'd' ? '[dx]' : parent::characterPattern($character, $arabic, $leetspeak, $maxSeparators);
+            }
+        });
+
+        $this->assertSame('[blocked]', (new PureTextFilterService)->filter('mux'));
+    }
+
+    public function test_arabic_candidate_guard_keeps_tatweel_and_diacritic_matches(): void
+    {
+        Config::set('badwords.words', ['سيء']);
+        $compiled = (new PatternCompiler(new TextNormalizer))->compileWithCandidates(['سيء'], true, true, 8, 8, 1);
+
+        $this->assertNotNull($compiled['guards'][$compiled['patterns'][0]]);
+        $this->assertSame('[blocked]', (new PureTextFilterService)->filter('سـِيء'));
+    }
+
+    public function test_candidate_guards_follow_patterns_reordered_by_subclass(): void
+    {
+        Config::set('badwords.words', ['mud', 'pin']);
+        Config::set('badwords.pattern_chunk_size', 1);
+        $filter = new class extends PureTextFilterService
+        {
+            protected function buildPatterns(): array
+            {
+                return array_reverse(parent::buildPatterns());
+            }
+        };
+
+        $this->assertTrue($filter->containsBadWords('mud'));
+        $this->assertSame('[blocked]', $filter->filter('mud'));
+        $this->assertSame(['mud'], $filter->getBadWords('mud'));
     }
 
     public function test_deterministic_fuzz_inputs_never_change_clean_text_or_throw(): void

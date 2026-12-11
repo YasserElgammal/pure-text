@@ -14,6 +14,9 @@ class PureTextFilterService implements TextFilterInterface
     /** @var array<string, array<int, string>> */
     private static array $patternCache = [];
 
+    /** @var array<string, array<string, string|null>> */
+    private static array $candidateGuardCache = [];
+
     /** @var array<string, array<int, string>> */
     private static array $whitelistCache = [];
 
@@ -74,6 +77,9 @@ class PureTextFilterService implements TextFilterInterface
     /** @var array<int, string>|null */
     protected ?array $compiledPatterns = null;
 
+    /** @var array<string, string|null>|null */
+    private ?array $compiledCandidateGuards = null;
+
     /**
      * Cached compiled regex pattern for whitelist.
      */
@@ -110,12 +116,53 @@ class PureTextFilterService implements TextFilterInterface
         $key = hash('sha256', serialize([$words, $arabic, $leetspeak, $separators, $repetitions, $chunkSize]));
         $compiler = $this->compiler();
 
-        if ($this->cacheLimit() === 0 || get_class($compiler) !== PatternCompiler::class) {
+        if (get_class($compiler) !== PatternCompiler::class) {
             return $this->compiledPatterns = $compiler->compile($words, $arabic, $leetspeak, $separators, $repetitions, $chunkSize);
         }
 
-        return $this->compiledPatterns = self::$patternCache[$key]
-            ?? $this->remember(self::$patternCache, $key, $compiler->compile($words, $arabic, $leetspeak, $separators, $repetitions, $chunkSize));
+        if (! $compiler->usesBuiltInNormalizer()) {
+            $compiled = $compiler->compileWithCandidates($words, $arabic, $leetspeak, $separators, $repetitions, $chunkSize);
+            $this->compiledCandidateGuards = $compiled['guards'];
+
+            return $this->compiledPatterns = $compiled['patterns'];
+        }
+
+        if ($this->cacheLimit() > 0 && isset(self::$patternCache[$key], self::$candidateGuardCache[$key])) {
+            $this->compiledCandidateGuards = self::$candidateGuardCache[$key];
+
+            return $this->compiledPatterns = self::$patternCache[$key];
+        }
+
+        $compiled = $compiler->compileWithCandidates($words, $arabic, $leetspeak, $separators, $repetitions, $chunkSize);
+        $this->compiledCandidateGuards = $compiled['guards'];
+        if ($this->cacheLimit() > 0) {
+            $this->remember(self::$patternCache, $key, $compiled['patterns']);
+            if (count(self::$candidateGuardCache) >= $this->cacheLimit()) {
+                array_shift(self::$candidateGuardCache);
+            }
+            self::$candidateGuardCache[$key] = $compiled['guards'];
+        }
+
+        return $this->compiledPatterns = $compiled['patterns'];
+    }
+
+    /**
+     * A guard can only reject a pattern when every word in its chunk requires
+     * one of its characters. Regex errors still reach the normal failure path.
+     *
+     * @param  array<int, string>  $patterns
+     * @return \Generator<int, string>
+     */
+    private function candidatePatterns(string $text, array $patterns): \Generator
+    {
+        $guards = $this->compiledCandidateGuards;
+        $results = [];
+        foreach ($patterns as $pattern) {
+            $guard = $guards[$pattern] ?? null;
+            if ($guard === null || ($results[$guard] ??= preg_match($guard, $text)) !== 0) {
+                yield $pattern;
+            }
+        }
     }
 
     /**
@@ -261,7 +308,7 @@ class PureTextFilterService implements TextFilterInterface
         $replacementCounter = 0;
         $matchedWords = [];
 
-        foreach ($patterns as $pattern) {
+        foreach ($this->candidatePatterns($text, $patterns) as $pattern) {
             $result = preg_replace_callback($pattern, function (array $matches) use (
                 &$replacementPlaceholders,
                 &$replacementCounter,
@@ -327,7 +374,7 @@ class PureTextFilterService implements TextFilterInterface
             return false;
         }
 
-        foreach ($patterns as $pattern) {
+        foreach ($this->candidatePatterns($text, $patterns) as $pattern) {
             $result = preg_match($pattern, $text);
 
             if ($result === false) {
@@ -367,7 +414,7 @@ class PureTextFilterService implements TextFilterInterface
         if ($text === null) {
             return [];
         }
-        $matches = $this->analyzer()->matches($text, $patterns);
+        $matches = $this->analyzer()->matches($text, iterator_to_array($this->candidatePatterns($text, $patterns)));
         if ($matches === null) {
             $this->logRegexError('match');
 
@@ -417,6 +464,7 @@ class PureTextFilterService implements TextFilterInterface
     public function resetPattern(): void
     {
         $this->compiledPatterns = null;
+        $this->compiledCandidateGuards = null;
         $this->compiledWhitelistPatterns = null;
         $this->customWhitelist = [];
     }
