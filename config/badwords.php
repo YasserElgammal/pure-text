@@ -135,4 +135,15 @@ return [
 
     'character' => '*',
 
+    // Input longer than this is rejected by the configured failure policy.
+    'max_text_bytes' => 65536,
+
+    // Limit process-local compiled patterns (safe for long-lived workers).
+    'pattern_cache_entries' => 16,
+
+    'privacy' => [
+        'include_original_in_events' => false,
+        'log_matches' => false,
+    ],
+
 ];

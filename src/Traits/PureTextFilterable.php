@@ -2,6 +2,7 @@
 
 namespace YasserElgammal\PureText\Traits;
 
+use Illuminate\Support\Facades\Config;
 use YasserElgammal\PureText\Contracts\TextFilterInterface;
 use YasserElgammal\PureText\Events\TextFiltered;
 
@@ -24,7 +25,12 @@ trait PureTextFilterable
                 if ($filtered !== $original) {
                     $model->$attribute = $filtered;
 
-                    TextFiltered::dispatch($original, $filtered, $model, $attribute);
+                    TextFiltered::dispatch(
+                        Config::get('badwords.privacy.include_original_in_events', false) === true ? $original : null,
+                        $filtered,
+                        $model,
+                        $attribute,
+                    );
                 }
             }
         });

@@ -70,11 +70,21 @@ class FilterableTraitTest extends TestCase
         Event::assertDispatchedTimes(TextFiltered::class, 2);
         Event::assertDispatched(
             TextFiltered::class,
-            fn (TextFiltered $event): bool => $event->originalText === 'A bad title'
+            fn (TextFiltered $event): bool => $event->originalText === null
                 && $event->filteredText === 'A *** title'
                 && $event->model === $post
                 && $event->attribute === 'title',
         );
+    }
+
+    public function test_original_text_can_be_included_in_events_explicitly(): void
+    {
+        Config::set('badwords.privacy.include_original_in_events', true);
+        Event::fake([TextFiltered::class]);
+
+        FilterablePost::create(['title' => 'bad', 'content' => 'clean', 'unfiltered' => 'clean']);
+
+        Event::assertDispatched(TextFiltered::class, fn (TextFiltered $event): bool => $event->originalText === 'bad');
     }
 
     public function test_it_does_not_dispatch_an_event_when_text_is_unchanged(): void

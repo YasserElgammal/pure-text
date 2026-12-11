@@ -310,6 +310,16 @@ php artisan pure-text:validate
 
 `composer coverage` requires PCOV or Xdebug and enforces at least 90% statement coverage.
 
+### Performance and input safety
+
+Run `composer benchmark` for the full 100/1,000/10,000 word matrix at 1KB, 10KB and 1MB in English and Arabic, using clean and adversarial text. `php tools/benchmark.php --quick` runs a smaller local smoke test. Cold results include pattern compilation; warm results reuse patterns. The 1MB cases are rejected by the default 64KB input limit, so their timings measure the rejection path, not filtering throughput. The `peak_delta_mib` column is the increase in PHP's reported peak allocated memory; it does not include PCRE's native allocations.
+
+For a real Octane worker measurement in a local Laravel application, temporarily add `require base_path('vendor/yasser-elgammal/pure-text/tools/octane-benchmark-route.php');` to `routes/web.php`, start Octane, then request `/_pure-text/benchmark` twice. Use the second response for warm-worker figures and remove the route afterward. The route is available only in the `local` environment.
+
+Reference results on PHP 8.5.13 / Windows x64 (December 2026; `containsBadWords`, warm, 10KB clean text): 1,000 English words 47.7ms, 10,000 English words 455.8ms; Arabic 90.0ms and 225.6ms respectively. These are measurements, not cross-machine guarantees. Working budgets for this environment are 100ms at 1,000 words and 750ms at 10,000 words for 10KB inputs, with less than 32MiB additional reported PHP peak memory. The originally proposed 20ms and 100ms targets are **not met** by the current regex engine.
+
+`max_text_bytes` defaults to 65,536 bytes. Inputs above it follow `fail_closed`: `filter()` returns the replacement, `containsBadWords()` returns `true`, and `getBadWords()` returns an empty array because it cannot report matches that were not scanned. The process-local compiled-pattern cache holds at most 16 entries by default; set `pattern_cache_entries` to `0` to disable it. Events omit the original text by default (`originalText` is `null`), but still contain `filteredText` and the model; set `privacy.include_original_in_events` to `true` only when needed. Regex error logs contain a pattern hash. `privacy.log_matches` is disabled by default; enabling it logs matched substrings and may disclose sensitive content.
+
 ---
 
 ## 📄 Changelog

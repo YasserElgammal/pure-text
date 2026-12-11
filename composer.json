@@ -66,6 +66,7 @@
     },
     "scripts": {
         "test": "phpunit",
+        "benchmark": "@php tools/benchmark.php",
         "coverage": [
             "@php -d pcov.enabled=1 vendor/bin/phpunit --coverage-clover=build/coverage.xml",
             "@php tools/check-coverage.php build/coverage.xml 90"

@@ -11,6 +11,38 @@ use YasserElgammal\PureText\Contracts\WordProviderInterface;
 
 class PureTextFilterService implements TextFilterInterface
 {
+    /** @var array<string, array<int, string>> */
+    private static array $patternCache = [];
+
+    /** @var array<string, array<int, string>> */
+    private static array $whitelistCache = [];
+
+    private function cacheLimit(): int
+    {
+        return $this->integerConfig('pattern_cache_entries', 16, 0, 256);
+    }
+
+    /** @param array<string, array<int, string>> $cache
+     * @param  array<int, string>  $patterns
+     * @return array<int, string>
+     */
+    private function remember(array &$cache, string $key, array $patterns): array
+    {
+        if ($this->cacheLimit() > 0) {
+            if (count($cache) >= $this->cacheLimit()) {
+                array_shift($cache);
+            }
+            $cache[$key] = $patterns;
+        }
+
+        return $patterns;
+    }
+
+    private function exceedsInputLimit(string $text): bool
+    {
+        return strlen($text) > $this->integerConfig('max_text_bytes', 65536, 1, 16777216);
+    }
+
     private function compiler(): PatternCompilerInterface
     {
         return app(PatternCompilerInterface::class);
@@ -70,8 +102,20 @@ class PureTextFilterService implements TextFilterInterface
         }
 
         $words = $this->wordProvider()->words();
+        $arabic = (bool) Config::get('badwords.normalize_arabic', true);
+        $leetspeak = (bool) Config::get('badwords.detect_leetspeak', true);
+        $separators = $this->integerConfig('max_separators', 8, 0, 32);
+        $repetitions = $this->integerConfig('max_repeated_characters', 8, 1, 32);
+        $chunkSize = max(1, $this->integerConfig('pattern_chunk_size', 250, 1, 1000));
+        $key = hash('sha256', serialize([$words, $arabic, $leetspeak, $separators, $repetitions, $chunkSize]));
+        $compiler = $this->compiler();
 
-        return $this->compiledPatterns = $this->compiler()->compile($words, (bool) Config::get('badwords.normalize_arabic', true), (bool) Config::get('badwords.detect_leetspeak', true), $this->integerConfig('max_separators', 8, 0, 32), $this->integerConfig('max_repeated_characters', 8, 1, 32), max(1, $this->integerConfig('pattern_chunk_size', 250, 1, 1000)));
+        if ($this->cacheLimit() === 0 || get_class($compiler) !== PatternCompiler::class) {
+            return $this->compiledPatterns = $compiler->compile($words, $arabic, $leetspeak, $separators, $repetitions, $chunkSize);
+        }
+
+        return $this->compiledPatterns = self::$patternCache[$key]
+            ?? $this->remember(self::$patternCache, $key, $compiler->compile($words, $arabic, $leetspeak, $separators, $repetitions, $chunkSize));
     }
 
     /**
@@ -85,7 +129,17 @@ class PureTextFilterService implements TextFilterInterface
             return $this->compiledWhitelistPatterns;
         }
 
-        return $this->compiledWhitelistPatterns = $this->compiler()->compileWhitelist($this->getWhitelist(), max(1, $this->integerConfig('pattern_chunk_size', 250, 1, 1000)));
+        $words = $this->getWhitelist();
+        $chunkSize = max(1, $this->integerConfig('pattern_chunk_size', 250, 1, 1000));
+        $key = hash('sha256', serialize([$words, $chunkSize]));
+        $compiler = $this->compiler();
+
+        if ($this->cacheLimit() === 0 || get_class($compiler) !== PatternCompiler::class) {
+            return $this->compiledWhitelistPatterns = $compiler->compileWhitelist($words, $chunkSize);
+        }
+
+        return $this->compiledWhitelistPatterns = self::$whitelistCache[$key]
+            ?? $this->remember(self::$whitelistCache, $key, $compiler->compileWhitelist($words, $chunkSize));
     }
 
     /**
@@ -179,6 +233,10 @@ class PureTextFilterService implements TextFilterInterface
      */
     public function filter(string $text): string
     {
+        if ($this->exceedsInputLimit($text)) {
+            return $this->regexFailureReplacement($text);
+        }
+
         $originalText = $text;
         $placeholders = [];
 
@@ -201,12 +259,17 @@ class PureTextFilterService implements TextFilterInterface
 
         $replacementPlaceholders = [];
         $replacementCounter = 0;
+        $matchedWords = [];
 
         foreach ($patterns as $pattern) {
             $result = preg_replace_callback($pattern, function (array $matches) use (
                 &$replacementPlaceholders,
                 &$replacementCounter,
+                &$matchedWords,
             ): string {
+                if (Config::get('badwords.privacy.log_matches', false) === true) {
+                    $matchedWords[] = $matches[0];
+                }
                 $placeholder = $this->makePlaceholder(
                     $replacementCounter++,
                     0x100000,
@@ -229,6 +292,10 @@ class PureTextFilterService implements TextFilterInterface
 
         $text = strtr($text, $replacementPlaceholders);
 
+        if ($matchedWords !== []) {
+            Log::info('PureText: Matched words.', ['matches' => $matchedWords]);
+        }
+
         return $this->restoreWhitelisted($text, $placeholders);
     }
 
@@ -237,6 +304,10 @@ class PureTextFilterService implements TextFilterInterface
      */
     public function containsBadWords(string $text): bool
     {
+        if ($this->exceedsInputLimit($text)) {
+            return $this->failClosed();
+        }
+
         $placeholders = [];
 
         try {
@@ -280,6 +351,10 @@ class PureTextFilterService implements TextFilterInterface
      */
     public function getBadWords(string $text): array
     {
+        if ($this->exceedsInputLimit($text)) {
+            return [];
+        }
+
         $placeholders = [];
         try {
             $text = $this->protectWhitelisted($text, $placeholders);
