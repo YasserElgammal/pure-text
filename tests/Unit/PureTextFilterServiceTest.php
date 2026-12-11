@@ -425,7 +425,8 @@ class PureTextFilterServiceTest extends TestCase
         Config::set('badwords.fail_closed', true);
         Config::set('badwords.replacement', '[blocked]');
 
-        $service = new class extends PureTextFilterService {
+        $service = new class extends PureTextFilterService
+        {
             protected function buildPatterns(): array
             {
                 return ['/(a+)+$/'];
@@ -436,7 +437,7 @@ class PureTextFilterServiceTest extends TestCase
         ini_set('pcre.backtrack_limit', '10');
 
         try {
-            $text = str_repeat('a', 100) . 'X';
+            $text = str_repeat('a', 100).'X';
 
             $this->assertSame('[blocked]', $service->filter($text));
             $this->assertTrue($service->containsBadWords($text));
@@ -450,7 +451,8 @@ class PureTextFilterServiceTest extends TestCase
         Config::set('badwords.whitelist', []);
         Config::set('badwords.fail_closed', false);
 
-        $service = new class extends PureTextFilterService {
+        $service = new class extends PureTextFilterService
+        {
             protected function buildPatterns(): array
             {
                 return ['/(a+)+$/'];
@@ -461,7 +463,7 @@ class PureTextFilterServiceTest extends TestCase
         ini_set('pcre.backtrack_limit', '10');
 
         try {
-            $text = str_repeat('a', 100) . 'X';
+            $text = str_repeat('a', 100).'X';
 
             $this->assertSame($text, $service->filter($text));
             $this->assertFalse($service->containsBadWords($text));

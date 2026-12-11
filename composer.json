@@ -36,6 +36,8 @@
         "illuminate/validation": "^10.0|^11.0|^12.0|^13.0"
     },
     "require-dev": {
+        "laravel/pint": "^1.20",
+        "phpstan/phpstan": "^2.1",
         "phpunit/phpunit": "^10.0|^11.0|^12.0",
         "orchestra/testbench": "^8.0|^9.0|^10.0|^11.0"
     },
@@ -63,7 +65,23 @@
         }
     },
     "scripts": {
-        "test": "vendor/bin/phpunit"
+        "test": "phpunit",
+        "coverage": [
+            "@php -d pcov.enabled=1 vendor/bin/phpunit --coverage-clover=build/coverage.xml",
+            "@php tools/check-coverage.php build/coverage.xml 90"
+        ],
+        "analyse": "phpstan analyse --memory-limit=1G",
+        "format": "pint",
+        "format:test": "pint --test",
+        "security": "composer audit",
+        "validate:composer": "composer validate --strict",
+        "check": [
+            "@validate:composer",
+            "@format:test",
+            "@analyse",
+            "@test",
+            "@security"
+        ]
     },
     "config": {
         "sort-packages": true

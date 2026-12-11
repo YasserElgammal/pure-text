@@ -6,16 +6,13 @@
          cacheDirectory=".phpunit.cache"
 >
     <testsuites>
-        <testsuite name="Unit">
-            <directory>tests/Unit</directory>
+        <testsuite name="Tests">
+            <directory>tests</directory>
         </testsuite>
     </testsuites>
     <source>
         <include>
             <directory>src</directory>
         </include>
-        <exclude>
-            <file>src/helpers.php</file>
-        </exclude>
     </source>
 </phpunit>

@@ -2,59 +2,119 @@ name: Tests
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, 2.x]
   pull_request:
-    branches: [main, master]
+    branches: [main, master, 2.x]
+
+permissions:
+  contents: read
+
+env:
+  COMPOSER_POLICY_ADVISORIES_BLOCK: 'false'
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-
-    strategy:
-      fail-fast: true
-      matrix:
-        php: [8.1, 8.2, 8.3, 8.4]
-        laravel: ['10.*', '11.*', '12.*', '13.*']
-        include:
-          - laravel: '10.*'
-            testbench: '8.*'
-          - laravel: '11.*'
-            testbench: '9.*'
-          - laravel: '12.*'
-            testbench: '10.*'
-          - laravel: '13.*'
-            testbench: '11.*'
-        exclude:
-          - php: 8.1
-            laravel: '11.*'
-          - php: 8.1
-            laravel: '12.*'
-          - php: 8.1
-            laravel: '13.*'
-          - php: 8.2
-            laravel: '13.*'
-
+  compatibility:
     name: PHP ${{ matrix.php }} — Laravel ${{ matrix.laravel }}
-
-    env:
-      COMPOSER_POLICY_ADVISORIES_BLOCK: "false"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { php: '8.1', laravel: '10.*', testbench: '8.*' }
+          - { php: '8.2', laravel: '10.*', testbench: '8.*' }
+          - { php: '8.2', laravel: '11.*', testbench: '9.*' }
+          - { php: '8.2', laravel: '12.*', testbench: '10.*' }
+          - { php: '8.3', laravel: '10.*', testbench: '8.*' }
+          - { php: '8.3', laravel: '11.*', testbench: '9.*' }
+          - { php: '8.3', laravel: '12.*', testbench: '10.*' }
+          - { php: '8.3', laravel: '13.*', testbench: '11.*' }
+          - { php: '8.4', laravel: '10.*', testbench: '8.*' }
+          - { php: '8.4', laravel: '11.*', testbench: '9.*' }
+          - { php: '8.4', laravel: '12.*', testbench: '10.*' }
+          - { php: '8.4', laravel: '13.*', testbench: '11.*' }
+          - { php: '8.5', laravel: '10.*', testbench: '8.*' }
+          - { php: '8.5', laravel: '11.*', testbench: '9.*' }
+          - { php: '8.5', laravel: '12.*', testbench: '10.*' }
+          - { php: '8.5', laravel: '13.*', testbench: '11.*' }
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: mbstring, dom
+          extensions: mbstring, dom, sqlite3
           coverage: none
-
+      - name: Select framework versions
+        run: composer require "illuminate/support:${{ matrix.laravel }}" "illuminate/validation:${{ matrix.laravel }}" "orchestra/testbench:${{ matrix.testbench }}" --no-interaction --no-update
       - name: Install dependencies
-        run: |
-          composer config policy.advisories.block false --no-interaction 2>/dev/null || true
-          composer require "illuminate/support:${{ matrix.laravel }}" "illuminate/validation:${{ matrix.laravel }}" "orchestra/testbench:${{ matrix.testbench }}" --no-interaction --no-update
-          composer update --prefer-dist --no-interaction --no-progress --with-all-dependencies
+        run: composer update --prefer-dist --prefer-stable --no-interaction --no-progress --with-all-dependencies
+      - run: composer test
 
-      - name: Run tests
-        run: vendor/bin/phpunit
+  portability:
+    name: ${{ matrix.os }} smoke test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, dom, sqlite3
+          coverage: none
+      - name: Select Laravel 12
+        run: composer require "illuminate/support:12.*" "illuminate/validation:12.*" "orchestra/testbench:10.*" --no-interaction --no-update
+      - run: composer update --prefer-dist --prefer-stable --no-interaction --no-progress --with-all-dependencies
+      - run: composer test
+
+  dependencies:
+    name: Dependencies — ${{ matrix.dependencies }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dependencies: [lowest, stable]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, dom, sqlite3
+          coverage: none
+      - name: Select Laravel 10
+        run: composer require "illuminate/support:10.*" "illuminate/validation:10.*" "orchestra/testbench:8.*" --no-interaction --no-update
+      - name: Install lowest dependencies
+        if: matrix.dependencies == 'lowest'
+        run: composer update --prefer-lowest --prefer-stable --no-interaction --no-progress --with-all-dependencies
+      - name: Install stable dependencies
+        if: matrix.dependencies == 'stable'
+        run: composer update --prefer-stable --no-interaction --no-progress --with-all-dependencies
+      - run: composer test
+
+  quality:
+    name: Quality and coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: mbstring, dom, sqlite3, pcov
+          coverage: pcov
+      - name: Select Laravel 13
+        run: composer require "illuminate/support:13.*" "illuminate/validation:13.*" "orchestra/testbench:11.*" --no-interaction --no-update
+      - run: composer update --prefer-dist --prefer-stable --no-interaction --no-progress --with-all-dependencies
+      - run: composer validate --strict
+      - run: composer format:test
+      - run: composer analyse
+      - run: composer audit
+      - run: composer coverage
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clover-coverage
+          path: build/coverage.xml
+          if-no-files-found: ignore

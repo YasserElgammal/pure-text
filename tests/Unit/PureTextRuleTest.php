@@ -19,7 +19,7 @@ class PureTextRuleTest extends TestCase
 
     public function test_validation_fails_when_text_contains_bad_words(): void
     {
-        $rule = new PureTextRule();
+        $rule = new PureTextRule;
         $failed = false;
 
         $rule->validate('content', 'This is bad', function () use (&$failed) {
@@ -31,7 +31,7 @@ class PureTextRuleTest extends TestCase
 
     public function test_validation_passes_when_text_is_clean(): void
     {
-        $rule = new PureTextRule();
+        $rule = new PureTextRule;
         $failed = false;
 
         $rule->validate('content', 'This is good', function () use (&$failed) {
@@ -43,7 +43,7 @@ class PureTextRuleTest extends TestCase
 
     public function test_validation_passes_for_non_string_value(): void
     {
-        $rule = new PureTextRule();
+        $rule = new PureTextRule;
         $failed = false;
 
         $rule->validate('content', 123, function () use (&$failed) {

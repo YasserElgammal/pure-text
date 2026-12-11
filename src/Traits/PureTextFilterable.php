@@ -9,12 +9,12 @@ trait PureTextFilterable
 {
     protected static function bootPureTextFilterable(): void
     {
-        static::saving(function ($model) {
+        static::saving(function (self $model): void {
             /** @var TextFilterInterface $filterService */
             $filterService = app(TextFilterInterface::class);
 
             foreach ($model->filterableAttributes() as $attribute) {
-                if (!isset($model->$attribute) || !is_string($model->$attribute)) {
+                if (! isset($model->$attribute) || ! is_string($model->$attribute)) {
                     continue;
                 }
 
@@ -37,6 +37,12 @@ trait PureTextFilterable
      */
     public function filterableAttributes(): array
     {
-        return property_exists($this, 'filterable') ? $this->filterable : [];
+        $attributes = get_object_vars($this)['filterable'] ?? [];
+
+        if (! is_array($attributes)) {
+            return [];
+        }
+
+        return array_values(array_filter($attributes, is_string(...)));
     }
 }

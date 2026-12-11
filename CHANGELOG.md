@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- Integration coverage for middleware, nested payloads, Eloquent filtering, events, Blade, helpers, service-provider registration, and custom filter implementations.
+- PHPStan at maximum level, Laravel Pint, Composer security auditing, and a 90% coverage quality gate.
+- CI coverage for PHP 8.1–8.5, Laravel 10–13, Windows and Linux, and lowest/stable dependency sets.
+
+### Changed
+- Middleware now supports recursive payload filtering, dot notation, and wildcard paths such as `comments.*.body`.
+
 ## [2.2.0] - 2026-11-25
 
 ### Security

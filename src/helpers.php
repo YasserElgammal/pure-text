@@ -2,7 +2,7 @@
 
 use YasserElgammal\PureText\Contracts\TextFilterInterface;
 
-if (!function_exists('pure_text')) {
+if (! function_exists('pure_text')) {
     /**
      * Filter bad words from the given text.
      */
@@ -12,7 +12,7 @@ if (!function_exists('pure_text')) {
     }
 }
 
-if (!function_exists('has_bad_words')) {
+if (! function_exists('has_bad_words')) {
     /**
      * Check if the given text contains any bad words.
      */

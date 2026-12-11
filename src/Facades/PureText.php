@@ -4,16 +4,17 @@ namespace YasserElgammal\PureText\Facades;
 
 use Illuminate\Support\Facades\Facade;
 use YasserElgammal\PureText\Contracts\TextFilterInterface;
+use YasserElgammal\PureText\Services\PureTextFilterService;
 
 /**
  * @method static string filter(string $text)
  * @method static bool containsBadWords(string $text)
- * @method static array getBadWords(string $text)
- * @method static \YasserElgammal\PureText\Contracts\TextFilterInterface withWhitelist(array $words)
- * @method static \YasserElgammal\PureText\Contracts\TextFilterInterface whitelist(array $words)
- * @method static array getWhitelist()
+ * @method static array<int, string> getBadWords(string $text)
+ * @method static \YasserElgammal\PureText\Contracts\TextFilterInterface withWhitelist(array<int, string> $words)
+ * @method static \YasserElgammal\PureText\Contracts\TextFilterInterface whitelist(array<int, string> $words)
+ * @method static array<int, string> getWhitelist()
  *
- * @see \YasserElgammal\PureText\Services\PureTextFilterService
+ * @see PureTextFilterService
  */
 class PureText extends Facade
 {

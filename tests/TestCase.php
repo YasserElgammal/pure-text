@@ -3,6 +3,7 @@
 namespace YasserElgammal\PureText\Tests;
 
 use Orchestra\Testbench\TestCase as OrchestraTestCase;
+use YasserElgammal\PureText\Facades\PureText;
 use YasserElgammal\PureText\PureTextServiceProvider;
 
 abstract class TestCase extends OrchestraTestCase
@@ -17,7 +18,7 @@ abstract class TestCase extends OrchestraTestCase
     protected function getPackageAliases($app): array
     {
         return [
-            'PureText' => \YasserElgammal\PureText\Facades\PureText::class,
+            'PureText' => PureText::class,
         ];
     }
 }

@@ -82,25 +82,24 @@ class PureTextFilterService implements TextFilterInterface
         bool $normalizeArabic,
         bool $detectLeetspeak,
         int $maxSeparators,
-    ): string
-    {
-        $marks = '[\p{M}]{0,' . $maxSeparators . '}';
+    ): string {
+        $marks = '[\p{M}]{0,'.$maxSeparators.'}';
 
         if ($normalizeArabic) {
             if ($char === 'ا') {
-                return '(?:[اأإآٱ]' . $marks . ')';
+                return '(?:[اأإآٱ]'.$marks.')';
             }
             if ($char === 'ه') {
-                return '(?:[هة]' . $marks . ')';
+                return '(?:[هة]'.$marks.')';
             }
             if ($char === 'ي') {
-                return '(?:[يىئ]' . $marks . ')';
+                return '(?:[يىئ]'.$marks.')';
             }
             if ($char === 'و') {
-                return '(?:[وؤ]' . $marks . ')';
+                return '(?:[وؤ]'.$marks.')';
             }
             if (preg_match('/\p{Arabic}/u', $char)) {
-                return '(?:' . preg_quote($char, '/') . $marks . ')';
+                return '(?:'.preg_quote($char, '/').$marks.')';
             }
         }
 
@@ -119,6 +118,8 @@ class PureTextFilterService implements TextFilterInterface
      *
      * Supports Unicode (Arabic, etc.) using Unicode-aware boundaries,
      * optional tatweel/kashida evasion, diacritics, and leetspeak.
+     *
+     * @return array<int, string>
      */
     protected function buildPatterns(): array
     {
@@ -136,8 +137,8 @@ class PureTextFilterService implements TextFilterInterface
         $detectLeetspeak = (bool) Config::get('badwords.detect_leetspeak', true);
         $maxSeparators = $this->integerConfig('max_separators', 8, 0, 32);
         $maxRepeatedCharacters = $this->integerConfig('max_repeated_characters', 8, 1, 32);
-        $chunkSize = $this->integerConfig('pattern_chunk_size', 250, 1, 1000);
-        $separator = '[\W_\x{0640}\p{M}]{0,' . $maxSeparators . '}';
+        $chunkSize = max(1, $this->integerConfig('pattern_chunk_size', 250, 1, 1000));
+        $separator = '[\W_\x{0640}\p{M}]{0,'.$maxSeparators.'}';
 
         usort($badWords, static fn (string $a, string $b): int => mb_strlen($b) <=> mb_strlen($a));
 
@@ -165,22 +166,22 @@ class PureTextFilterService implements TextFilterInterface
             }, $chars);
 
             $inner = implode($separator, array_map(
-                static fn (string $charPattern): string => '(?:' . $charPattern . '){1,' . $maxRepeatedCharacters . '}',
+                static fn (string $charPattern): string => '(?:'.$charPattern.'){1,'.$maxRepeatedCharacters.'}',
                 $charPatterns
             ));
 
             // Unicode-aware word boundaries:
             // (?<![^\P{L}\x{0640}]) — not preceded by a letter (except tatweel \x{0640})
             // (?![^\P{L}\x{0640}]) — not followed by a letter (except tatweel \x{0640})
-            return '(?<![^\P{L}\x{0640}])\x{0640}{0,' . $maxSeparators . '}'
-                . $inner
-                . '\x{0640}{0,' . $maxSeparators . '}(?![^\P{L}\x{0640}])';
+            return '(?<![^\P{L}\x{0640}])\x{0640}{0,'.$maxSeparators.'}'
+                .$inner
+                .'\x{0640}{0,'.$maxSeparators.'}(?![^\P{L}\x{0640}])';
         }, $badWords);
 
         $alternatives = array_values(array_filter($alternatives));
 
         $patterns = array_map(
-            static fn (array $chunk): string => '/' . implode('|', $chunk) . '/iu',
+            static fn (array $chunk): string => '/'.implode('|', $chunk).'/iu',
             array_chunk($alternatives, $chunkSize)
         );
 
@@ -189,6 +190,8 @@ class PureTextFilterService implements TextFilterInterface
 
     /**
      * Build the regex pattern for matching whitelisted words.
+     *
+     * @return array<int, string>
      */
     protected function buildWhitelistPatterns(): array
     {
@@ -208,13 +211,13 @@ class PureTextFilterService implements TextFilterInterface
         });
 
         $alternatives = array_map(function (string $word): string {
-            return '(?<![^\P{L}\x{0640}])' . preg_quote($word, '/') . '(?![^\P{L}\x{0640}])';
+            return '(?<![^\P{L}\x{0640}])'.preg_quote($word, '/').'(?![^\P{L}\x{0640}])';
         }, $whitelist);
 
-        $chunkSize = $this->integerConfig('pattern_chunk_size', 250, 1, 1000);
+        $chunkSize = max(1, $this->integerConfig('pattern_chunk_size', 250, 1, 1000));
 
         return $this->compiledWhitelistPatterns = array_map(
-            static fn (array $chunk): string => '/' . implode('|', $chunk) . '/iu',
+            static fn (array $chunk): string => '/'.implode('|', $chunk).'/iu',
             array_chunk($alternatives, $chunkSize)
         );
     }
@@ -222,7 +225,7 @@ class PureTextFilterService implements TextFilterInterface
     /**
      * Protect whitelisted words in text by replacing them with unique placeholders.
      *
-     * @param array<string, string> $placeholders
+     * @param  array<string, string>  $placeholders
      */
     protected function protectWhitelisted(string $text, array &$placeholders): ?string
     {
@@ -263,11 +266,10 @@ class PureTextFilterService implements TextFilterInterface
         int $baseCodePoint,
         string $leftPadding,
         string $rightPadding,
-    ): string
-    {
+    ): string {
         return str_repeat($leftPadding, 33)
-            . mb_chr($baseCodePoint + ($counter % 0xFFFD), 'UTF-8')
-            . str_repeat($rightPadding, 33);
+            .mb_chr($baseCodePoint + ($counter % 0xFFFD), 'UTF-8')
+            .str_repeat($rightPadding, 33);
     }
 
     /**
@@ -277,7 +279,7 @@ class PureTextFilterService implements TextFilterInterface
      */
     protected function sanitizeWords(mixed $words, string $listName): array
     {
-        if (!is_array($words)) {
+        if (! is_array($words)) {
             throw new \InvalidArgumentException("PureText: The {$listName} configuration must be an array.");
         }
 
@@ -287,7 +289,7 @@ class PureTextFilterService implements TextFilterInterface
         $seen = [];
 
         foreach ($words as $word) {
-            if (!is_string($word)) {
+            if (! is_string($word)) {
                 continue;
             }
 
@@ -341,8 +343,15 @@ class PureTextFilterService implements TextFilterInterface
     protected function regexFailureReplacement(string $originalText): string
     {
         return $this->failClosed()
-            ? (string) Config::get('badwords.replacement', '***')
+            ? $this->stringConfig('replacement', '***')
             : $originalText;
+    }
+
+    protected function stringConfig(string $key, string $default): string
+    {
+        $value = Config::get("badwords.{$key}", $default);
+
+        return is_string($value) ? $value : $default;
     }
 
     protected function logRegexError(string $pattern): void
@@ -361,7 +370,7 @@ class PureTextFilterService implements TextFilterInterface
     /**
      * Restore whitelisted placeholders back to their original text.
      *
-     * @param array<string, string> $placeholders
+     * @param  array<string, string>  $placeholders
      */
     protected function restoreWhitelisted(string $text, array $placeholders): string
     {
@@ -377,12 +386,12 @@ class PureTextFilterService implements TextFilterInterface
      */
     protected function getReplacement(string $match): string
     {
-        $strategy = Config::get('badwords.strategy', 'fixed');
-        $replacement = Config::get('badwords.replacement', '***');
+        $strategy = $this->stringConfig('strategy', 'fixed');
+        $replacement = $this->stringConfig('replacement', '***');
 
         return match ($strategy) {
             'character' => str_repeat(
-                Config::get('badwords.character', '*'),
+                $this->stringConfig('character', '*'),
                 mb_strlen($match)
             ),
             'length_match' => str_repeat(
@@ -567,7 +576,7 @@ class PureTextFilterService implements TextFilterInterface
     {
         $configWhitelist = Config::get('badwords.whitelist', []);
 
-        if (!is_array($configWhitelist)) {
+        if (! is_array($configWhitelist)) {
             throw new \InvalidArgumentException('PureText: The whitelist configuration must be an array.');
         }
 
@@ -577,7 +586,7 @@ class PureTextFilterService implements TextFilterInterface
     /**
      * Return a new filter instance with additional whitelisted words.
      *
-     * @param array<int, string> $words
+     * @param  array<int, string>  $words
      */
     public function withWhitelist(array $words): self
     {
@@ -591,7 +600,7 @@ class PureTextFilterService implements TextFilterInterface
     /**
      * Alias for withWhitelist.
      *
-     * @param array<int, string> $words
+     * @param  array<int, string>  $words
      */
     public function whitelist(array $words): self
     {

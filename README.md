@@ -183,7 +183,13 @@ Route::post('/comment', [CommentController::class, 'store'])
 // Filter specific fields only
 Route::post('/comment', [CommentController::class, 'store'])
     ->middleware('pure-text:title,content');
+
+// Dot notation and wildcards are supported for nested payloads
+Route::post('/post', [PostController::class, 'store'])
+    ->middleware('pure-text:author.bio,comments.*.body');
 ```
+
+When no fields are specified, every string in the request payload is filtered recursively.
 
 ### 9. Helper Functions
 
@@ -295,7 +301,13 @@ class TextFilteredListener
 
 ```bash
 composer test
+composer analyse
+composer format:test
+composer security
+composer coverage
 ```
+
+`composer coverage` requires PCOV or Xdebug and enforces at least 90% statement coverage.
 
 ---
 
