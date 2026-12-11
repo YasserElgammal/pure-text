@@ -33,6 +33,11 @@ class WhitelistProtector
 
     public static function placeholder(int $counter, int $base, string $left, string $right): string
     {
-        return str_repeat($left, 33).mb_chr($base + ($counter % 0xFFFD), 'UTF-8').bin2hex(random_bytes(8)).str_repeat($right, 33);
+        $nonce = '';
+        foreach (str_split(random_bytes(8)) as $byte) {
+            $nonce .= mb_chr(0xF0100 + ord($byte), 'UTF-8');
+        }
+
+        return str_repeat($left, 33).mb_chr($base + ($counter % 0xFFFD), 'UTF-8').$nonce.str_repeat($right, 33);
     }
 }

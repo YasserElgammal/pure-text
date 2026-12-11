@@ -8,6 +8,7 @@ use YasserElgammal\PureText\Contracts\NormalizerInterface;
 use YasserElgammal\PureText\Services\PatternCompiler;
 use YasserElgammal\PureText\Services\PureTextFilterService;
 use YasserElgammal\PureText\Services\TextNormalizer;
+use YasserElgammal\PureText\Services\WhitelistProtector;
 use YasserElgammal\PureText\Tests\TestCase;
 
 class AdversarialInputTest extends TestCase
@@ -144,6 +145,23 @@ class AdversarialInputTest extends TestCase
         Config::set('badwords.whitelist', ['good']);
         $text = WhitelistPlaceholderFixture::legacy().' good bad';
         $this->assertSame(WhitelistPlaceholderFixture::legacy().' good ugly', (new PureTextFilterService)->filter($text));
+    }
+
+    public function test_generated_placeholders_cannot_match_bad_word_patterns(): void
+    {
+        $pattern = (new PatternCompiler(new TextNormalizer))->compile(['bad'], true, true, 8, 8, 250)[0];
+
+        foreach ([
+            [0xF0000, "\u{E000}", "\u{E001}"],
+            [0x100000, "\u{E002}", "\u{E003}"],
+        ] as [$base, $left, $right]) {
+            for ($counter = 0; $counter < 32; $counter++) {
+                $placeholder = WhitelistProtector::placeholder($counter, $base, $left, $right);
+
+                $this->assertSame(1, preg_match('/\A\p{Co}+\z/u', $placeholder));
+                $this->assertSame(0, preg_match($pattern, $placeholder));
+            }
+        }
     }
 
     public function test_match_logging_requires_explicit_opt_in(): void
