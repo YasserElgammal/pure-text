@@ -305,6 +305,7 @@ composer analyse
 composer format:test
 composer security
 composer coverage
+php artisan pure-text:validate
 ```
 
 `composer coverage` requires PCOV or Xdebug and enforces at least 90% statement coverage.

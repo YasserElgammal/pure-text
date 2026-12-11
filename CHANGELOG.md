@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- Dedicated normalization, pattern compilation, word sourcing, whitelist, replacement, and match analysis services with injectable contracts.
+- Configuration validation during Laravel boot and the `pure-text:validate` Artisan command.
 - Integration coverage for middleware, nested payloads, Eloquent filtering, events, Blade, helpers, service-provider registration, and custom filter implementations.
 - PHPStan at maximum level, Laravel Pint, Composer security auditing, and a 90% coverage quality gate.
 - CI coverage for PHP 8.1–8.5, Laravel 10–13, Windows and Linux, and lowest/stable dependency sets.
